@@ -145,16 +145,12 @@ function parseFilenameList(response: unknown): string[] {
 		if (!values.every(value =>
 			typeof value === 'string' || isRecord(value)
 		)) {
-			throw new Error(
-				'The statblock API returned an unrecognised filename list.'
-			)
+			throw new Error('The statblock API returned an unrecognised filename list.')
 		}
 
 		entries = values
 	} else {
-		throw new Error(
-			'The statblock API returned an unrecognised filename list.'
-		)
+		throw new Error('The statblock API returned an unrecognised filename list.')
 	}
 
 	const filenames = entries
@@ -162,9 +158,7 @@ function parseFilenameList(response: unknown): string[] {
 		.filter((filename): filename is string => filename !== null)
 
 	if (entries.length > 0 && filenames.length === 0) {
-		throw new Error(
-			'The statblock API returned an invalid filename list.'
-		)
+		throw new Error('The statblock API returned an invalid filename list.')
 	}
 
 	return [...new Set(filenames)]
