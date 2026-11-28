@@ -61,6 +61,14 @@ const conditions = new Map<Character, string>()
 // Remember which statblock filename was used to initialise each character.
 const statblockFilenames = new Map<Character, string | null>()
 
+// Statblock switching modal
+let statblockModalCharacter: Character | null = null
+let statblockModalQuery = ''
+let statblockModalFiles: string[] = []
+let statblockModalLoading = false
+let statblockModalError = ''
+let statblockModalApplying = false
+
 // Track the metadata versions we've already loaded, avoiding unnecessary redraws.
 const tokenMetadataSignatures = new Map<string, string>()
 
@@ -679,6 +687,297 @@ function findClosestStatblock( tokenName: string, filenames: string[] ): { filen
 	if (!bestMatch || bestMatch.score < 0.55) { return null }
 	
 	return bestMatch
+}
+
+// Return statblock matches ranked by relevance to the search query.
+function findStatblockMatches(
+	query: string,
+	filenames: string[]
+): { filename: string; score: number }[] {
+	const normalisedQuery = normaliseStatblockName(query)
+
+	if (!normalisedQuery) {
+		return filenames
+			.map(filename => ({ filename, score: 0 }))
+			.sort((a, b) => a.filename.localeCompare(b.filename))
+			.slice(0, 40)
+	}
+
+	const queryWords = normalisedQuery.split(' ')
+
+	return filenames
+		.map(filename => {
+			const normalisedFilename = normaliseStatblockName(filename)
+			let score = getNameSimilarity(query, filename)
+
+			// Give strong preference to direct partial matches.
+			if (normalisedFilename.startsWith(normalisedQuery)) {
+				score = Math.max(score, 0.99)
+			} else if (normalisedFilename.includes(normalisedQuery)) {
+				score = Math.max(score, 0.95)
+			} else {
+				// Also support partial words, such as "red dra".
+				const filenameWords = normalisedFilename.split(' ')
+				const matchingWords = queryWords.filter(queryWord =>
+					filenameWords.some(word => word.startsWith(queryWord))
+				).length
+
+				if (matchingWords > 0) {
+					const prefixScore = 0.45 +
+						(0.4 * matchingWords / queryWords.length)
+
+					score = Math.max(score, prefixScore)
+				}
+			}
+
+			return { filename, score }
+		})
+		.filter(match => match.score >= 0.35)
+		.sort((a, b) =>
+			b.score - a.score ||
+			a.filename.localeCompare(b.filename)
+		)
+		.slice(0, 40)
+}
+
+// Render the results inside the statblock modal.
+function renderStatblockModalResults(): string {
+	const blankButton = `
+		<button
+			class="statblock-result statblock-result-blank"
+			data-action="apply-blank-statblock"
+			${statblockModalApplying ? 'disabled' : ''}
+		>
+			<span>Blank Character</span>
+			<small>Reset to default stats</small>
+		</button>
+	`
+
+	if (statblockModalLoading) {
+		return `
+			${blankButton}
+			<p class="statblock-modal-message">Loading statblocks...</p>
+		`
+	}
+
+	if (statblockModalError) {
+		return `
+			${blankButton}
+			<p class="statblock-modal-error">
+				${escapeHtml(statblockModalError)}
+			</p>
+		`
+	}
+
+	const matches = findStatblockMatches(
+		statblockModalQuery,
+		statblockModalFiles
+	)
+
+	if (matches.length === 0) {
+		return `
+			${blankButton}
+			<p class="statblock-modal-message">
+				No matching statblocks found.
+			</p>
+		`
+	}
+
+	return `
+		${blankButton}
+		${matches.map(match => {
+			const displayName = match.filename.replace(/\.json$/i, '')
+			const matchDescription = statblockModalQuery.trim()
+				? `${Math.round(match.score * 100)}% match`
+				: 'Available statblock'
+
+			return `
+				<button
+					class="statblock-result"
+					data-action="apply-statblock"
+					data-filename="${encodeURIComponent(match.filename)}"
+					${statblockModalApplying ? 'disabled' : ''}
+				>
+					<span>${escapeHtml(displayName)}</span>
+					<small>${matchDescription}</small>
+				</button>
+			`
+		}).join('')}
+	`
+}
+
+// Render the modal itself.
+function renderStatblockModal(): string {
+	if (!statblockModalCharacter || currentUserRole !== 'GM') {
+		return ''
+	}
+
+	return `
+		<div class="statblock-modal-backdrop">
+			<section
+				class="statblock-modal"
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby="statblock-modal-title"
+			>
+				<header class="statblock-modal-header">
+					<div>
+						<h2 id="statblock-modal-title">Switch Statblock</h2>
+						<p>
+							Changing stats for
+							<strong>${escapeHtml(statblockModalCharacter.name)}</strong>
+						</p>
+					</div>
+
+					<button
+						class="statblock-modal-close"
+						data-action="close-statblock-modal"
+						${statblockModalApplying ? 'disabled' : ''}
+						aria-label="Close"
+					>×</button>
+				</header>
+
+				<div class="statblock-modal-search">
+					<label for="statblock-search">Search statblocks</label>
+					<input
+						id="statblock-search"
+						type="search"
+						placeholder="Enter a creature name..."
+						autocomplete="off"
+						value="${escapeHtml(statblockModalQuery)}"
+						${statblockModalApplying ? 'disabled' : ''}
+					/>
+				</div>
+
+				<div
+					class="statblock-modal-results"
+					id="statblock-results"
+				>
+					${renderStatblockModalResults()}
+				</div>
+
+				<footer class="statblock-modal-footer">
+					<button
+						class="statblock-modal-cancel"
+						data-action="close-statblock-modal"
+						${statblockModalApplying ? 'disabled' : ''}
+					>Cancel</button>
+				</footer>
+			</section>
+		</div>
+	`
+}
+
+// Open the modal and retrieve the available statblocks.
+function openStatblockModal(character: Character): void {
+	if (currentUserRole !== 'GM') return
+
+	statblockModalCharacter = character
+	statblockModalQuery = character.name
+	statblockModalFiles = []
+	statblockModalLoading = true
+	statblockModalError = ''
+	statblockModalApplying = false
+
+	void getStatblockList()
+		.then(filenames => {
+			if (statblockModalCharacter !== character) return
+
+			statblockModalFiles = filenames
+			statblockModalLoading = false
+			render()
+		})
+		.catch(error => {
+			if (statblockModalCharacter !== character) return
+
+			statblockModalLoading = false
+			statblockModalError = error instanceof Error
+				? error.message
+				: String(error)
+
+			render()
+		})
+}
+
+// Close the modal and clear its temporary state.
+function closeStatblockModal(): void {
+	statblockModalCharacter = null
+	statblockModalQuery = ''
+	statblockModalFiles = []
+	statblockModalLoading = false
+	statblockModalError = ''
+	statblockModalApplying = false
+}
+
+// Apply a selected statblock, or reset the character to blank defaults.
+async function applyStatblockSelection(filename: string | null): Promise<void> {
+	const character = statblockModalCharacter
+
+	if (
+		currentUserRole !== 'GM' ||
+		!character ||
+		statblockModalApplying
+	) {
+		return
+	}
+
+	statblockModalApplying = true
+	statblockModalError = ''
+	render()
+
+	try {
+		if (filename === null) {
+			// Keep the character's current name, but reset its stats.
+			character.hp = 1
+			character.maxHp = 1
+			character.tempHp = 0
+			character.ac = 1
+			character.group = 'Ungrouped'
+			character.attachedPlayer = ''
+
+			initiativeBonuses.set(character, 0)
+			statblockFilenames.set(character, null)
+		} else {
+			const statblock = await getStatblock(filename)
+
+			if (!statblock) {
+				throw new Error(`Could not retrieve statblock "${filename}".`)
+			}
+
+			character.name = statblock.name || character.name
+			character.hp = statblock.HP
+			character.maxHp = statblock.MxHP
+			character.tempHp = statblock.TmpHP
+			character.ac = statblock.AC
+			character.group = statblock.Group || 'Ungrouped'
+			character.attachedPlayer = statblock.AttachedPlayer || ''
+
+			initiativeBonuses.set(
+				character,
+				statblock.initiativeBonus ?? 0
+			)
+
+			statblockFilenames.set(character, statblock.filename)
+		}
+
+		if (!groups.includes(character.group)) {
+			groups.push(character.group)
+		}
+
+		// Initiative rolls and conditions are intentionally preserved.
+		await persistCharacter(character)
+		await updateTokenDrawing(character)
+
+		closeStatblockModal()
+		render()
+	} catch (error) {
+		statblockModalApplying = false
+		statblockModalError = error instanceof Error
+			? error.message
+			: String(error)
+
+		render()
+	}
 }
 
 interface TokenReference {
@@ -1923,6 +2222,8 @@ function render(): void {
 				</span>
 			</footer>
 		</div>
+
+		${renderStatblockModal()}
 	`
 
 	// Restore scroll position
@@ -2010,6 +2311,28 @@ app.addEventListener('change', event => {
 	void updateTokenDrawing(character)
 })
 
+// Update statblock search results without rebuilding the entire UI.
+app.addEventListener('input', event => {
+	const target = event.target
+
+	if (
+		!(target instanceof HTMLInputElement) ||
+		target.id !== 'statblock-search'
+	) {
+		return
+	}
+
+	statblockModalQuery = target.value
+
+	const results = app!.querySelector<HTMLDivElement>(
+		'#statblock-results'
+	)
+
+	if (results) {
+		results.innerHTML = renderStatblockModalResults()
+	}
+})
+
 
 // Button interactions
 app.addEventListener('click', event => {
@@ -2060,13 +2383,34 @@ app.addEventListener('click', event => {
 			break
 		}
 
-		case 'switch-statblock': {
+				case 'switch-statblock': {
 			if (currentUserRole !== 'GM') break
 
 			const character = characters[Number(button.dataset.index)]
 			if (!character) break
 
-			window.alert(`Statblock switching for "${character.name}" will be implemented next.`)
+			openStatblockModal(character)
+			break
+		}
+
+		case 'close-statblock-modal':
+			if (!statblockModalApplying) {
+				closeStatblockModal()
+			}
+			break
+
+		case 'apply-blank-statblock':
+			void applyStatblockSelection(null)
+			break
+
+		case 'apply-statblock': {
+			const filename = button.dataset.filename
+
+			if (filename) {
+				void applyStatblockSelection(
+					decodeURIComponent(filename)
+				)
+			}
 			break
 		}
 
