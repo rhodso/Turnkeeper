@@ -999,6 +999,7 @@ async function addTokensToTurnkeeper(tokens: TokenReference[]): Promise<void> {
 	const alreadyAdded: string[] = []
 
 	let added = 0
+	let blankAdded = 0
 
 	// First try to recover saved character data.
 	for (const token of tokens) {
@@ -1049,9 +1050,11 @@ async function addTokensToTurnkeeper(tokens: TokenReference[]): Promise<void> {
 	// Only contact the statblock source when we have genuinely new tokens.
 	if (pendingTokens.length > 0) {
 		let filenames: string[] = []
+		let statblockListLoaded = false
 
 		try {
 			filenames = await getStatblockList()
+			statblockListLoaded = true
 		} catch (error) {
 			console.error('Failed to retrieve statblock list:', error)
 
@@ -1063,73 +1066,88 @@ async function addTokensToTurnkeeper(tokens: TokenReference[]): Promise<void> {
 			)
 		}
 
-		if (filenames.length === 0 && failures.length === 0) {
-			failures.push(...pendingTokens.map(token => token.name))
+		if (statblockListLoaded) {
+			for (const token of pendingTokens) {
+				const tokenName = token.name.trim()
 
-			await OBR.notification.show(
-				'No statblocks are available.',
-				'WARNING'
-			)
-		}
-
-		for (const token of pendingTokens) {
-			const tokenName = token.name.trim()
-
-			if (!tokenName) {
-				failures.push('Unnamed token')
-				continue
-			}
-
-			try {
-				const match = findClosestStatblock(tokenName, filenames)
-
-				if (!match) {
-					failures.push(tokenName)
+				if (!tokenName) {
+					failures.push('Unnamed token')
 					continue
 				}
-
-				const statblock = await getStatblock(match.filename)
-
-				if (!statblock) {
-					failures.push(tokenName)
-					continue
-				}
-
-				const character: Character = {
-					name: statblock.name || tokenName,
-					hp: statblock.HP,
-					maxHp: statblock.MxHP,
-					tempHp: statblock.TmpHP,
-					ac: statblock.AC,
-					group: statblock.Group || 'Ungrouped',
-					attachedPlayer: statblock.AttachedPlayer || ''
-				}
-
-				const record: StoredCharacterRecord = {
-					version: 1,
-					tracked: true,
-					character,
-					initiativeBonus: statblock.initiativeBonus ?? 0,
-					statblockFilename: match.filename
-				}
-
-				// Register locally first.
-				const registeredCharacter = registerStoredCharacter(
-					token.id,
-					record
-				)
 
 				try {
-					await writeCharacterRecord(token.id, record)
-					await updateTokenDrawing(registeredCharacter)
-					added++
+					const match = findClosestStatblock(tokenName, filenames)
+
+					let record: StoredCharacterRecord
+					let usedBlankStats = false
+
+					if (!match) {
+						// No suitable statblock was found, so create a blank character.
+						const character: Character = {
+							name: tokenName,
+							hp: 1,
+							maxHp: 1,
+							tempHp: 0,
+							ac: 1,
+							group: 'Ungrouped',
+							attachedPlayer: ''
+						}
+
+						record = {
+							version: 1,
+							tracked: true,
+							character,
+							initiativeBonus: 0,
+							statblockFilename: null
+						}
+
+						usedBlankStats = true
+					} else {
+						const statblock = await getStatblock(match.filename)
+
+						if (!statblock) {
+							failures.push(tokenName)
+							continue
+						}
+
+						const character: Character = {
+							name: statblock.name || tokenName,
+							hp: statblock.HP,
+							maxHp: statblock.MxHP,
+							tempHp: statblock.TmpHP,
+							ac: statblock.AC,
+							group: statblock.Group || 'Ungrouped',
+							attachedPlayer: statblock.AttachedPlayer || ''
+						}
+
+						record = {
+							version: 1,
+							tracked: true,
+							character,
+							initiativeBonus: statblock.initiativeBonus ?? 0,
+							statblockFilename: match.filename
+						}
+					}
+
+					// Register locally first.
+					const registeredCharacter = registerStoredCharacter(
+						token.id,
+						record
+					)
+
+					try {
+						await writeCharacterRecord(token.id, record)
+						await updateTokenDrawing(registeredCharacter)
+						added++
+						if (usedBlankStats) blankAdded++
+					} catch (error) {
+						removeLocalCharacter(token.id)
+						throw error
+					}
 				} catch (error) {
-					removeLocalCharacter(token.id)
-					throw error
+					console.error(`Failed to retrieve or save ${tokenName}:`, error)
+					failures.push(tokenName)
 				}
-			} catch (error) {
-				console.error(`Failed to retrieve or save ${tokenName}:`, error)
-				failures.push(tokenName)
 			}
 		}
 	}
@@ -1142,10 +1160,7 @@ async function addTokensToTurnkeeper(tokens: TokenReference[]): Promise<void> {
 
 	if (added > 0) {
 		await OBR.notification.show(
-			`Added ${added} character${added === 1 ? '' : 's'} to Turnkeeper.`,
-			failures.length > 0 || alreadyAdded.length > 0
-				? 'WARNING'
-				: 'SUCCESS'
+			`Added ${added} character${added === 1 ? '' : 's'} to Turnkeeper.${blankAdded > 0 ? ` ${blankAdded} created with blank stats.` : ''}`,
 		)
 	}
 

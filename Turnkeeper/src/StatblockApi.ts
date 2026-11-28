@@ -140,21 +140,31 @@ function parseFilenameList(response: unknown): string[] {
 	if (Array.isArray(payload)) {
 		entries = payload
 	} else if (isRecord(payload)) {
-		// Support a PHP associative object keyed by filename as well as arrays.
 		const values = Object.values(payload)
-		entries = values.every(value => typeof value === 'string' || isRecord(value))
-			? values
-			: []
+
+		if (!values.every(value =>
+			typeof value === 'string' || isRecord(value)
+		)) {
+			throw new Error(
+				'The statblock API returned an unrecognised filename list.'
+			)
+		}
+
+		entries = values
 	} else {
-		entries = []
+		throw new Error(
+			'The statblock API returned an unrecognised filename list.'
+		)
 	}
 
 	const filenames = entries
 		.map(extractFilename)
 		.filter((filename): filename is string => filename !== null)
 
-	if (filenames.length === 0) {
-		throw new Error('The statblock API returned an unrecognised or empty filename list.')
+	if (entries.length > 0 && filenames.length === 0) {
+		throw new Error(
+			'The statblock API returned an invalid filename list.'
+		)
 	}
 
 	return [...new Set(filenames)]
