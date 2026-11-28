@@ -1474,15 +1474,6 @@ function renderCharacterCard(character: Character): string {
 						<span class="group-tag">
 							${escapeHtml(getGroupLabel(character.group))}
 						</span>
-
-						${currentUserRole === 'GM' ? `
-							<button
-								class="switch-statblock-button"
-								data-action="switch-statblock"
-								data-index="${index}"
-								title="Switch this character's statblock"
-							>Switch</button>
-						` : ''}
 					</div>
 
 					<div class="character-stats">
@@ -1543,6 +1534,15 @@ function renderCharacterCard(character: Character): string {
 					<span class="group-tag">
 						${escapeHtml(getGroupLabel(character.group))}
 					</span>
+
+					${currentUserRole === 'GM' ? `
+						<button
+							class="switch-statblock-button"
+							data-action="switch-statblock"
+							data-index="${index}"
+							title="Switch this character's statblock"
+						>Switch</button>
+					` : ''}
 				</div>
 
 				<div class="character-stats">
