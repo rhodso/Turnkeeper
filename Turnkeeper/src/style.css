@@ -425,6 +425,24 @@ button:disabled {
 	font-size: 9px;
 }
 
+.switch-statblock-button {
+	min-height: 20px;
+	padding: 0 6px;
+	flex: 0 0 auto;
+	border: 1px solid #65563e;
+	border-radius: 4px;
+	background: #352e24;
+	color: #e4bd7f;
+	font-size: 9px;
+	font-weight: 700;
+	transition: background 120ms ease, border-color 120ms ease;
+}
+
+.switch-statblock-button:hover {
+	background: #4a3c29;
+	border-color: #9a8056;
+}
+
 .character-stats {
 	display: flex;
 	align-items: center;
@@ -1142,4 +1160,196 @@ button:disabled {
 
 .enemy-readonly-card .readonly-initiative {
 	flex: 0 0 42px;
+}
+
+/* Statblock switching modal */
+
+.statblock-modal-backdrop {
+	position: fixed;
+	inset: 0;
+	z-index: 1000;
+	padding: 16px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	background: rgba(0, 0, 0, 0.75);
+}
+
+.statblock-modal {
+	width: min(100%, 430px);
+	max-height: 85vh;
+	display: flex;
+	flex-direction: column;
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	background: var(--surface);
+	box-shadow: 0 15px 50px rgba(0, 0, 0, 0.55);
+	overflow: hidden;
+}
+
+.statblock-modal-header {
+	padding: 16px;
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px;
+	border-bottom: 1px solid var(--border);
+}
+
+.statblock-modal-header h2 {
+	margin: 0;
+	font-size: 16px;
+	font-weight: 700;
+}
+
+.statblock-modal-header p {
+	margin: 5px 0 0;
+	color: var(--muted);
+	font-size: 11px;
+}
+
+.statblock-modal-header p strong {
+	color: var(--text);
+}
+
+.statblock-modal-close {
+	width: 27px;
+	height: 27px;
+	flex: 0 0 27px;
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	background: var(--surface-raised);
+	color: var(--muted);
+	font-size: 20px;
+	line-height: 1;
+}
+
+.statblock-modal-close:hover {
+	background: #303d50;
+	color: var(--text);
+}
+
+.statblock-modal-search {
+	padding: 14px 16px;
+	border-bottom: 1px solid var(--border);
+}
+
+.statblock-modal-search label {
+	display: block;
+	margin-bottom: 7px;
+	color: var(--muted);
+	font-size: 11px;
+	font-weight: 700;
+}
+
+.statblock-modal-search input {
+	width: 100%;
+	min-height: 38px;
+	padding: 0 10px;
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	outline: none;
+	background: var(--background);
+	color: var(--text);
+	font: inherit;
+	font-size: 12px;
+}
+
+.statblock-modal-search input:focus {
+	border-color: var(--accent);
+}
+
+.statblock-modal-results {
+	min-height: 80px;
+	padding: 10px;
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	overflow-y: auto;
+	scrollbar-width: thin;
+	scrollbar-color: #465266 transparent;
+}
+
+.statblock-result {
+	width: 100%;
+	min-height: 43px;
+	padding: 7px 10px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	border: 1px solid transparent;
+	border-radius: 6px;
+	background: var(--surface-raised);
+	text-align: left;
+}
+
+.statblock-result:hover:not(:disabled) {
+	border-color: #53647b;
+	background: #303d50;
+}
+
+.statblock-result span {
+	min-width: 0;
+	overflow: hidden;
+	font-size: 12px;
+	font-weight: 600;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.statblock-result small {
+	flex: 0 0 auto;
+	color: var(--muted);
+	font-size: 9px;
+}
+
+.statblock-result-blank {
+	margin-bottom: 5px;
+	border-color: #65563e;
+	background: #352e24;
+}
+
+.statblock-result-blank:hover:not(:disabled) {
+	border-color: #9a8056;
+	background: #4a3c29;
+}
+
+.statblock-result-blank small {
+	color: #e4bd7f;
+}
+
+.statblock-modal-message,
+.statblock-modal-error {
+	margin: 12px 5px;
+	color: var(--muted);
+	font-size: 11px;
+	text-align: center;
+}
+
+.statblock-modal-error {
+	color: var(--red);
+}
+
+.statblock-modal-footer {
+	padding: 10px 16px;
+	display: flex;
+	justify-content: flex-end;
+	border-top: 1px solid var(--border);
+}
+
+.statblock-modal-cancel {
+	min-height: 30px;
+	padding: 0 12px;
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	background: var(--surface-raised);
+	color: var(--muted);
+	font-size: 11px;
+	font-weight: 600;
+}
+
+.statblock-modal-cancel:hover:not(:disabled) {
+	background: #303d50;
+	color: var(--text);
 }

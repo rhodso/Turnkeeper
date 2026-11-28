@@ -61,6 +61,14 @@ const conditions = new Map<Character, string>()
 // Remember which statblock filename was used to initialise each character.
 const statblockFilenames = new Map<Character, string | null>()
 
+// Statblock switching modal
+let statblockModalCharacter: Character | null = null
+let statblockModalQuery = ''
+let statblockModalFiles: string[] = []
+let statblockModalLoading = false
+let statblockModalError = ''
+let statblockModalApplying = false
+
 // Track the metadata versions we've already loaded, avoiding unnecessary redraws.
 const tokenMetadataSignatures = new Map<string, string>()
 
@@ -681,6 +689,297 @@ function findClosestStatblock( tokenName: string, filenames: string[] ): { filen
 	return bestMatch
 }
 
+// Return statblock matches ranked by relevance to the search query.
+function findStatblockMatches(
+	query: string,
+	filenames: string[]
+): { filename: string; score: number }[] {
+	const normalisedQuery = normaliseStatblockName(query)
+
+	if (!normalisedQuery) {
+		return filenames
+			.map(filename => ({ filename, score: 0 }))
+			.sort((a, b) => a.filename.localeCompare(b.filename))
+			.slice(0, 40)
+	}
+
+	const queryWords = normalisedQuery.split(' ')
+
+	return filenames
+		.map(filename => {
+			const normalisedFilename = normaliseStatblockName(filename)
+			let score = getNameSimilarity(query, filename)
+
+			// Give strong preference to direct partial matches.
+			if (normalisedFilename.startsWith(normalisedQuery)) {
+				score = Math.max(score, 0.99)
+			} else if (normalisedFilename.includes(normalisedQuery)) {
+				score = Math.max(score, 0.95)
+			} else {
+				// Also support partial words, such as "red dra".
+				const filenameWords = normalisedFilename.split(' ')
+				const matchingWords = queryWords.filter(queryWord =>
+					filenameWords.some(word => word.startsWith(queryWord))
+				).length
+
+				if (matchingWords > 0) {
+					const prefixScore = 0.45 +
+						(0.4 * matchingWords / queryWords.length)
+
+					score = Math.max(score, prefixScore)
+				}
+			}
+
+			return { filename, score }
+		})
+		.filter(match => match.score >= 0.35)
+		.sort((a, b) =>
+			b.score - a.score ||
+			a.filename.localeCompare(b.filename)
+		)
+		.slice(0, 40)
+}
+
+// Render the results inside the statblock modal.
+function renderStatblockModalResults(): string {
+	const blankButton = `
+		<button
+			class="statblock-result statblock-result-blank"
+			data-action="apply-blank-statblock"
+			${statblockModalApplying ? 'disabled' : ''}
+		>
+			<span>Blank Character</span>
+			<small>Reset to default stats</small>
+		</button>
+	`
+
+	if (statblockModalLoading) {
+		return `
+			${blankButton}
+			<p class="statblock-modal-message">Loading statblocks...</p>
+		`
+	}
+
+	if (statblockModalError) {
+		return `
+			${blankButton}
+			<p class="statblock-modal-error">
+				${escapeHtml(statblockModalError)}
+			</p>
+		`
+	}
+
+	const matches = findStatblockMatches(
+		statblockModalQuery,
+		statblockModalFiles
+	)
+
+	if (matches.length === 0) {
+		return `
+			${blankButton}
+			<p class="statblock-modal-message">
+				No matching statblocks found.
+			</p>
+		`
+	}
+
+	return `
+		${blankButton}
+		${matches.map(match => {
+			const displayName = match.filename.replace(/\.json$/i, '')
+			const matchDescription = statblockModalQuery.trim()
+				? `${Math.round(match.score * 100)}% match`
+				: 'Available statblock'
+
+			return `
+				<button
+					class="statblock-result"
+					data-action="apply-statblock"
+					data-filename="${encodeURIComponent(match.filename)}"
+					${statblockModalApplying ? 'disabled' : ''}
+				>
+					<span>${escapeHtml(displayName)}</span>
+					<small>${matchDescription}</small>
+				</button>
+			`
+		}).join('')}
+	`
+}
+
+// Render the modal itself.
+function renderStatblockModal(): string {
+	if (!statblockModalCharacter || currentUserRole !== 'GM') {
+		return ''
+	}
+
+	return `
+		<div class="statblock-modal-backdrop">
+			<section
+				class="statblock-modal"
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby="statblock-modal-title"
+			>
+				<header class="statblock-modal-header">
+					<div>
+						<h2 id="statblock-modal-title">Switch Statblock</h2>
+						<p>
+							Changing stats for
+							<strong>${escapeHtml(statblockModalCharacter.name)}</strong>
+						</p>
+					</div>
+
+					<button
+						class="statblock-modal-close"
+						data-action="close-statblock-modal"
+						${statblockModalApplying ? 'disabled' : ''}
+						aria-label="Close"
+					>×</button>
+				</header>
+
+				<div class="statblock-modal-search">
+					<label for="statblock-search">Search statblocks</label>
+					<input
+						id="statblock-search"
+						type="search"
+						placeholder="Enter a creature name..."
+						autocomplete="off"
+						value="${escapeHtml(statblockModalQuery)}"
+						${statblockModalApplying ? 'disabled' : ''}
+					/>
+				</div>
+
+				<div
+					class="statblock-modal-results"
+					id="statblock-results"
+				>
+					${renderStatblockModalResults()}
+				</div>
+
+				<footer class="statblock-modal-footer">
+					<button
+						class="statblock-modal-cancel"
+						data-action="close-statblock-modal"
+						${statblockModalApplying ? 'disabled' : ''}
+					>Cancel</button>
+				</footer>
+			</section>
+		</div>
+	`
+}
+
+// Open the modal and retrieve the available statblocks.
+function openStatblockModal(character: Character): void {
+	if (currentUserRole !== 'GM') return
+
+	statblockModalCharacter = character
+	statblockModalQuery = character.name
+	statblockModalFiles = []
+	statblockModalLoading = true
+	statblockModalError = ''
+	statblockModalApplying = false
+
+	void getStatblockList()
+		.then(filenames => {
+			if (statblockModalCharacter !== character) return
+
+			statblockModalFiles = filenames
+			statblockModalLoading = false
+			render()
+		})
+		.catch(error => {
+			if (statblockModalCharacter !== character) return
+
+			statblockModalLoading = false
+			statblockModalError = error instanceof Error
+				? error.message
+				: String(error)
+
+			render()
+		})
+}
+
+// Close the modal and clear its temporary state.
+function closeStatblockModal(): void {
+	statblockModalCharacter = null
+	statblockModalQuery = ''
+	statblockModalFiles = []
+	statblockModalLoading = false
+	statblockModalError = ''
+	statblockModalApplying = false
+}
+
+// Apply a selected statblock, or reset the character to blank defaults.
+async function applyStatblockSelection(filename: string | null): Promise<void> {
+	const character = statblockModalCharacter
+
+	if (
+		currentUserRole !== 'GM' ||
+		!character ||
+		statblockModalApplying
+	) {
+		return
+	}
+
+	statblockModalApplying = true
+	statblockModalError = ''
+	render()
+
+	try {
+		if (filename === null) {
+			// Keep the character's current name, but reset its stats.
+			character.hp = 1
+			character.maxHp = 1
+			character.tempHp = 0
+			character.ac = 1
+			character.group = 'Ungrouped'
+			character.attachedPlayer = ''
+
+			initiativeBonuses.set(character, 0)
+			statblockFilenames.set(character, null)
+		} else {
+			const statblock = await getStatblock(filename)
+
+			if (!statblock) {
+				throw new Error(`Could not retrieve statblock "${filename}".`)
+			}
+
+			character.name = statblock.name || character.name
+			character.hp = statblock.HP
+			character.maxHp = statblock.MxHP
+			character.tempHp = statblock.TmpHP
+			character.ac = statblock.AC
+			character.group = statblock.Group || 'Ungrouped'
+			character.attachedPlayer = statblock.AttachedPlayer || ''
+
+			initiativeBonuses.set(
+				character,
+				statblock.initiativeBonus ?? 0
+			)
+
+			statblockFilenames.set(character, statblock.filename)
+		}
+
+		if (!groups.includes(character.group)) {
+			groups.push(character.group)
+		}
+
+		// Initiative rolls and conditions are intentionally preserved.
+		await persistCharacter(character)
+		await updateTokenDrawing(character)
+
+		closeStatblockModal()
+		render()
+	} catch (error) {
+		statblockModalApplying = false
+		statblockModalError = error instanceof Error
+			? error.message
+			: String(error)
+
+		render()
+	}
+}
+
 interface TokenReference {
 	id: string
 	name: string
@@ -700,6 +999,7 @@ async function addTokensToTurnkeeper(tokens: TokenReference[]): Promise<void> {
 	const alreadyAdded: string[] = []
 
 	let added = 0
+	let blankAdded = 0
 
 	// First try to recover saved character data.
 	for (const token of tokens) {
@@ -750,9 +1050,11 @@ async function addTokensToTurnkeeper(tokens: TokenReference[]): Promise<void> {
 	// Only contact the statblock source when we have genuinely new tokens.
 	if (pendingTokens.length > 0) {
 		let filenames: string[] = []
+		let statblockListLoaded = false
 
 		try {
 			filenames = await getStatblockList()
+			statblockListLoaded = true
 		} catch (error) {
 			console.error('Failed to retrieve statblock list:', error)
 
@@ -764,73 +1066,88 @@ async function addTokensToTurnkeeper(tokens: TokenReference[]): Promise<void> {
 			)
 		}
 
-		if (filenames.length === 0 && failures.length === 0) {
-			failures.push(...pendingTokens.map(token => token.name))
+		if (statblockListLoaded) {
+			for (const token of pendingTokens) {
+				const tokenName = token.name.trim()
 
-			await OBR.notification.show(
-				'No statblocks are available.',
-				'WARNING'
-			)
-		}
-
-		for (const token of pendingTokens) {
-			const tokenName = token.name.trim()
-
-			if (!tokenName) {
-				failures.push('Unnamed token')
-				continue
-			}
-
-			try {
-				const match = findClosestStatblock(tokenName, filenames)
-
-				if (!match) {
-					failures.push(tokenName)
+				if (!tokenName) {
+					failures.push('Unnamed token')
 					continue
 				}
-
-				const statblock = await getStatblock(match.filename)
-
-				if (!statblock) {
-					failures.push(tokenName)
-					continue
-				}
-
-				const character: Character = {
-					name: statblock.name || tokenName,
-					hp: statblock.HP,
-					maxHp: statblock.MxHP,
-					tempHp: statblock.TmpHP,
-					ac: statblock.AC,
-					group: statblock.Group || 'Ungrouped',
-					attachedPlayer: statblock.AttachedPlayer || ''
-				}
-
-				const record: StoredCharacterRecord = {
-					version: 1,
-					tracked: true,
-					character,
-					initiativeBonus: statblock.initiativeBonus ?? 0,
-					statblockFilename: match.filename
-				}
-
-				// Register locally first.
-				const registeredCharacter = registerStoredCharacter(
-					token.id,
-					record
-				)
 
 				try {
-					await writeCharacterRecord(token.id, record)
-					await updateTokenDrawing(registeredCharacter)
-					added++
+					const match = findClosestStatblock(tokenName, filenames)
+
+					let record: StoredCharacterRecord
+					let usedBlankStats = false
+
+					if (!match) {
+						// No suitable statblock was found, so create a blank character.
+						const character: Character = {
+							name: tokenName,
+							hp: 1,
+							maxHp: 1,
+							tempHp: 0,
+							ac: 1,
+							group: 'Ungrouped',
+							attachedPlayer: ''
+						}
+
+						record = {
+							version: 1,
+							tracked: true,
+							character,
+							initiativeBonus: 0,
+							statblockFilename: null
+						}
+
+						usedBlankStats = true
+					} else {
+						const statblock = await getStatblock(match.filename)
+
+						if (!statblock) {
+							failures.push(tokenName)
+							continue
+						}
+
+						const character: Character = {
+							name: statblock.name || tokenName,
+							hp: statblock.HP,
+							maxHp: statblock.MxHP,
+							tempHp: statblock.TmpHP,
+							ac: statblock.AC,
+							group: statblock.Group || 'Ungrouped',
+							attachedPlayer: statblock.AttachedPlayer || ''
+						}
+
+						record = {
+							version: 1,
+							tracked: true,
+							character,
+							initiativeBonus: statblock.initiativeBonus ?? 0,
+							statblockFilename: match.filename
+						}
+					}
+
+					// Register locally first.
+					const registeredCharacter = registerStoredCharacter(
+						token.id,
+						record
+					)
+
+					try {
+						await writeCharacterRecord(token.id, record)
+						await updateTokenDrawing(registeredCharacter)
+						added++
+						if (usedBlankStats) blankAdded++
+					} catch (error) {
+						removeLocalCharacter(token.id)
+						throw error
+					}
 				} catch (error) {
-					removeLocalCharacter(token.id)
-					throw error
+					console.error(`Failed to retrieve or save ${tokenName}:`, error)
+					failures.push(tokenName)
 				}
-			} catch (error) {
-				console.error(`Failed to retrieve or save ${tokenName}:`, error)
-				failures.push(tokenName)
 			}
 		}
 	}
@@ -843,10 +1160,7 @@ async function addTokensToTurnkeeper(tokens: TokenReference[]): Promise<void> {
 
 	if (added > 0) {
 		await OBR.notification.show(
-			`Added ${added} character${added === 1 ? '' : 's'} to Turnkeeper.`,
-			failures.length > 0 || alreadyAdded.length > 0
-				? 'WARNING'
-				: 'SUCCESS'
+			`Added ${added} character${added === 1 ? '' : 's'} to Turnkeeper.${blankAdded > 0 ? ` ${blankAdded} created with blank stats.` : ''}`,
 		)
 	}
 
@@ -1534,6 +1848,15 @@ function renderCharacterCard(character: Character): string {
 					<span class="group-tag">
 						${escapeHtml(getGroupLabel(character.group))}
 					</span>
+
+					${currentUserRole === 'GM' ? `
+						<button
+							class="switch-statblock-button"
+							data-action="switch-statblock"
+							data-index="${index}"
+							title="Switch this character's statblock"
+						>Switch</button>
+					` : ''}
 				</div>
 
 				<div class="character-stats">
@@ -1914,6 +2237,8 @@ function render(): void {
 				</span>
 			</footer>
 		</div>
+
+		${renderStatblockModal()}
 	`
 
 	// Restore scroll position
@@ -2001,6 +2326,28 @@ app.addEventListener('change', event => {
 	void updateTokenDrawing(character)
 })
 
+// Update statblock search results without rebuilding the entire UI.
+app.addEventListener('input', event => {
+	const target = event.target
+
+	if (
+		!(target instanceof HTMLInputElement) ||
+		target.id !== 'statblock-search'
+	) {
+		return
+	}
+
+	statblockModalQuery = target.value
+
+	const results = app!.querySelector<HTMLDivElement>(
+		'#statblock-results'
+	)
+
+	if (results) {
+		results.innerHTML = renderStatblockModalResults()
+	}
+})
+
 
 // Button interactions
 app.addEventListener('click', event => {
@@ -2048,6 +2395,37 @@ app.addEventListener('click', event => {
 				void persistOwnedEncounterState(character)
 			}
 
+			break
+		}
+
+				case 'switch-statblock': {
+			if (currentUserRole !== 'GM') break
+
+			const character = characters[Number(button.dataset.index)]
+			if (!character) break
+
+			openStatblockModal(character)
+			break
+		}
+
+		case 'close-statblock-modal':
+			if (!statblockModalApplying) {
+				closeStatblockModal()
+			}
+			break
+
+		case 'apply-blank-statblock':
+			void applyStatblockSelection(null)
+			break
+
+		case 'apply-statblock': {
+			const filename = button.dataset.filename
+
+			if (filename) {
+				void applyStatblockSelection(
+					decodeURIComponent(filename)
+				)
+			}
 			break
 		}
 
