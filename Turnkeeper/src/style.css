@@ -379,6 +379,11 @@ button:disabled {
 	box-shadow: inset 3px 0 var(--green);
 }
 
+.character-card.selected {
+	background: #40391f;
+	box-shadow: inset -3px 0 #f2cf45;
+}
+
 .character-avatar {
 	width: 35px;
 	height: 35px;
