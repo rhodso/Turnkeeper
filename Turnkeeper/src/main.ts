@@ -50,9 +50,12 @@ const characters: Character[] = []
 // Initiative bonuses will eventually come from the statblock server
 const initiativeBonuses = new Map<Character, number>([])
 
-// Temporary associations between Owlbear tokens and characters
+// Associations between Owlbear tokens and characters
 const tokenToCharacter = new Map<string, Character>()
 const characterToToken = new Map<Character, string>()
+
+// Currently selected Owlbear tokens
+const selectedTokenIds = new Set<string>()
 
 // Temporary encounter data and conditions
 const initiativeRolls = new Map<Character, number>()
@@ -103,6 +106,14 @@ const app = document.querySelector<HTMLDivElement>('#app')
 
 if (!app) {
 	throw new Error('Could not find #app element')
+}
+
+function syncSelectedTokens(selection?: string[]): void {
+	selectedTokenIds.clear()
+
+	for (const tokenId of selection ?? []) {
+		selectedTokenIds.add(tokenId)
+	}
 }
 
 // Local character state
@@ -257,6 +268,8 @@ function resetLocalSceneState(): void {
 	statblockFilenames.clear()
 	tokenMetadataSignatures.clear()
 	tokenOwnerIds.clear()
+
+	selectedTokenIds.clear()
 
 	tokenImageUrls.clear()
 
@@ -514,10 +527,11 @@ async function initialiseScene(): Promise<void> {
 			return
 		}
 
-		const [role, items, state] = await Promise.all([
+		const [role, items, state, selection] = await Promise.all([
 			OBR.player.getRole(),
 			getCharacterLayerItems(),
-			getStoredSceneState()
+			getStoredSceneState(),
+			OBR.player.getSelection()
 		])
 
 		// Ignore this result if Owlbear has changed scenes while we were loading.
@@ -527,6 +541,7 @@ async function initialiseScene(): Promise<void> {
 		lastSceneStateSignature = JSON.stringify(state)
 
 		resetLocalSceneState()
+		syncSelectedTokens(selection)
 
 		syncTrackedCharacters(items)
 		applyStoredSceneState(state)
@@ -600,6 +615,8 @@ async function setupTurnkeeperPersistence(): Promise<void> {
 
 	OBR.player.onChange(player => {
 		currentUserRole = player.role
+		syncSelectedTokens(player.selection)
+
 		render()
 		void updateAllTokenDrawings()
 	})
@@ -1680,6 +1697,10 @@ async function deleteGroup(group: string): Promise<void> {
 function renderCharacterCard(character: Character): string {
 	const index = characters.indexOf(character)
 	const isActive = character === activeCharacter
+	const tokenId = characterToToken.get(character)
+	const isSelected = tokenId
+		? selectedTokenIds.has(tokenId)
+		: false
 
 	const canEdit = canEditCharacter(character)
 	const category = getGroupCategory(character.group)
@@ -1754,7 +1775,7 @@ function renderCharacterCard(character: Character): string {
 	// ENEMY: identifiable, but without numerical stats.
 	if (restrictedEnemy) {
 		return `
-			<article class="character-card readonly-card enemy-readonly-card ${isActive ? 'active' : ''}">
+			<article class="character-card readonly-card enemy-readonly-card ${isActive ? 'active' : ''} ${isSelected ? 'selected' : ''}">
 				<div class="character-avatar readonly-avatar">
 					${avatar}
 				</div>
@@ -1776,7 +1797,7 @@ function renderCharacterCard(character: Character): string {
 	// FRIENDLY / ALLY: full information, read-only for other players.
 	if (!canEdit) {
 		return `
-			<article class="character-card readonly-card readonly-detailed-card ${isActive ? 'active' : ''}">
+			<article class="character-card readonly-card readonly-detailed-card ${isActive ? 'active' : ''} ${isSelected ? 'selected' : ''}">
 				<div class="character-avatar readonly-avatar">
 					${avatar}
 				</div>
@@ -1823,7 +1844,7 @@ function renderCharacterCard(character: Character): string {
 
 	// GM / OWNER: full editable card.
 	return `
-		<article class="character-card ${isActive ? 'active' : ''}">
+		<article class="character-card ${isActive ? 'active' : ''} ${isSelected ? 'selected' : ''}">
 			<div
 				class="character-avatar"
 				draggable="${currentUserRole === 'GM' && !combatActive}"
