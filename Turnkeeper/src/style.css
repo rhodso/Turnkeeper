@@ -379,6 +379,11 @@ button:disabled {
 	box-shadow: inset 3px 0 var(--green);
 }
 
+.character-card.selected {
+	background: #40391f;
+	box-shadow: inset -3px 0 #f2cf45;
+}
+
 .character-avatar {
 	width: 35px;
 	height: 35px;
@@ -1352,4 +1357,12 @@ button:disabled {
 .statblock-modal-cancel:hover:not(:disabled) {
 	background: #303d50;
 	color: var(--text);
+}
+
+.non-initiative-order {
+	margin-top: 20px;
+}
+
+.non-initiative-order .section-heading h2 {
+	color: var(--muted);
 }
