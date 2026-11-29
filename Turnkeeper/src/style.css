@@ -1358,3 +1358,11 @@ button:disabled {
 	background: #303d50;
 	color: var(--text);
 }
+
+.non-initiative-order {
+	margin-top: 20px;
+}
+
+.non-initiative-order .section-heading h2 {
+	color: var(--muted);
+}

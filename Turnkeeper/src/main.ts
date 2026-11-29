@@ -1384,6 +1384,14 @@ function rollCharacter(character: Character): void {
 		character,
 		rollD20() + getInitiativeBonus(character)
 	)
+
+	// If combat has no active participant, the first rolled character takes the turn.
+	if (
+		combatActive &&
+		(!activeCharacter || !initiativeRolls.has(activeCharacter))
+	) {
+		activeCharacter = getInitiativeOrder()[0] ?? null
+	}
 }
 
 // Break initiative ties
@@ -1421,20 +1429,16 @@ function compareInitiative(a: Character, b: Character): number {
 
 // Do the initaitve sorting
 function getInitiativeOrder(): Character[] {
-	return [...characters].sort(compareInitiative)
+	return characters
+		.filter(character => initiativeRolls.has(character))
+		.sort(compareInitiative)
 }
 
 function startCombat(): void {
-	// Preserve any initiative already entered or rolled
-	for (const character of characters) {
-		if (!initiativeRolls.has(character)) {
-			rollCharacter(character)
-		}
-	}
-
 	combatActive = true
 	currentRound = 1
 	activeCharacter = getInitiativeOrder()[0] ?? null
+
 	void persistSceneState()
 	void updateAllTokenDrawings()
 }
@@ -1461,7 +1465,9 @@ function changeTurn(direction: number): void {
 		: -1
 
 	if (index === -1) {
-		activeCharacter = order[0]
+		activeCharacter = direction >= 0
+			? order[0]
+			: order[order.length - 1]
 
 		void persistSceneState()
 		void updateAllTokenDrawings()
@@ -1973,7 +1979,7 @@ function renderCharacterCard(character: Character): string {
 					${initiativeBonus >= 0 ? '+' : ''}${initiativeBonus}
 				</span>
 
-				${!combatActive ? `
+				${initiative === undefined && canEdit ? `
 					<button
 						class="roll-button"
 						data-action="roll-character"
@@ -2135,35 +2141,52 @@ function render(): void {
 
 	const roleCounts = `${gmMembers.length} GM · ${playerMembers.length} P`
 
+	const initiativeOrder = getInitiativeOrder()
+
+	const nonInitiativeCharacters = characters.filter(
+		character => !initiativeRolls.has(character)
+	)
+
 	const content = combatActive
 		? `
 			<section class="combat-order">
 				<div class="section-heading">
 					<h2>Initiative Order</h2>
-					<span>${characters.length} combatants</span>
+					<span>${initiativeOrder.length} combatants</span>
 				</div>
-
 				<div class="character-list">
-					${getInitiativeOrder().map(renderCharacterCard).join('')}
+					${initiativeOrder.map(renderCharacterCard).join('')}
 				</div>
 			</section>
+
+			${nonInitiativeCharacters.length > 0 ? `
+				<section class="combat-order non-initiative-order">
+					<div class="section-heading">
+						<h2>Not in Initiative</h2>
+						<span>${nonInitiativeCharacters.length} tracked</span>
+					</div>
+					<div class="character-list">
+						${nonInitiativeCharacters.map(renderCharacterCard).join('')}
+					</div>
+				</section>
+			` : ''}
 		`
 		: `
 			<div class="group-list">
-			${[...getDisplayGroups().entries()]
-				.map(([group, members]) =>
-					renderGroup(
-						group,
-						members.sort((a, b) =>
-							a.name.localeCompare(b.name, undefined, {
-								sensitivity: 'base'
-							})
-						),
-						currentUserRole === 'PLAYER' && group === 'E_Enemies'
+				${[...getDisplayGroups().entries()]
+					.map(([group, members]) =>
+						renderGroup(
+							group,
+							members.sort((a, b) =>
+								a.name.localeCompare(b.name, undefined, {
+									sensitivity: 'base'
+								})
+							),
+							currentUserRole === 'PLAYER' && group === 'E_Enemies'
+						)
 					)
-				)
-				.join('')}
-		</div>
+					.join('')}
+			</div>
 		`
 
 	app!.innerHTML = `
@@ -2289,11 +2312,22 @@ app.addEventListener('change', event => {
 	if (field === 'initiative') {
 		if (target.value.trim() === '') {
 			initiativeRolls.delete(character)
+
+			if (activeCharacter === character) {
+				activeCharacter = null
+			}
 		} else {
 			const value = target.valueAsNumber
 
 			if (Number.isFinite(value)) {
 				initiativeRolls.set(character, value)
+
+				if (
+					combatActive &&
+					(!activeCharacter || !initiativeRolls.has(activeCharacter))
+				) {
+					activeCharacter = getInitiativeOrder()[0] ?? null
+				}
 			}
 		}
 	} else if (field === 'hp') {
@@ -2344,7 +2378,12 @@ app.addEventListener('change', event => {
 	}
 
 	render()
-	void updateTokenDrawing(character)
+
+	if (field === 'initiative') {
+		void updateAllTokenDrawings()
+	} else {
+		void updateTokenDrawing(character)
+	}
 })
 
 // Update statblock search results without rebuilding the entire UI.
@@ -2405,8 +2444,13 @@ app.addEventListener('click', event => {
 		case 'roll-character': {
 			const character = characters[Number(button.dataset.index)]
 
-			// Only the GM or the token's owner can roll it.
-			if (!character || !canEditCharacter(character)) break
+			if (
+				!character ||
+				!canEditCharacter(character) ||
+				initiativeRolls.has(character)
+			) {
+				break
+			}
 
 			rollCharacter(character)
 
@@ -2414,6 +2458,10 @@ app.addEventListener('click', event => {
 				void persistSceneState()
 			} else {
 				void persistOwnedEncounterState(character)
+			}
+
+			if (combatActive) {
+				void updateAllTokenDrawings()
 			}
 
 			break
@@ -2454,10 +2502,14 @@ app.addEventListener('click', event => {
 			const group = decodeURIComponent(button.dataset.group ?? '')
 
 			for (const character of characters) {
-				if (character.group === group) {
+				if (
+					character.group === group &&
+					!initiativeRolls.has(character)
+				) {
 					rollCharacter(character)
 				}
 			}
+
 			void persistSceneState()
 			break
 		}
